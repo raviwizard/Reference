@@ -165,7 +165,7 @@ local sweepBtn = makeBtn(body, "Procurar", TEAL_BRIGHT, collectW + gap, 36, W - 
 
 -- Linha 2: Reset + Hop
 local halfW = math.floor((W - gap) / 2)
-local resetBtn = makeBtn(body, "Reset", TEAL_DARK, 0, 70, halfW, 26)
+local resetBtn = makeBtn(body, "Reset", TEAL_BRIGHT, 0, 70, halfW, 26)
 local hopBtn = makeBtn(body, "Hop", TEAL_MID, halfW + gap, 70, W - halfW - gap, 26)
 
 -- Rodape: Status compacto
