@@ -1,4 +1,4 @@
--- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, botões em verde-água, clique fixo em 589, 241).
+-- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, Reset em TEAL_BRIGHT, animacao min/max, clique fixo em 602, 240).
 
 local SOURCE = [==[
 
@@ -23,6 +23,7 @@ local BUNKER_KEY = "bunker_fixed"
 local cr = cloneref or function(x) return x end
 local Players = cr(game:GetService("Players"))
 local RunService = cr(game:GetService("RunService"))
+local TweenService = cr(game:GetService("TweenService"))
 local Http = cr(game:GetService("HttpService"))
 local Teleport = cr(game:GetService("TeleportService"))
 local VIM = nil
@@ -81,6 +82,7 @@ end
 
 local PANEL_W = 204
 local PANEL_H = 148
+local PANEL_MIN_H = 30
 
 local panel = Instance.new("Frame")
 panel.AnchorPoint = Vector2.new(1, 0)
@@ -163,7 +165,7 @@ local collectW = math.floor((W - gap) * 0.56)
 local collectBtn = makeBtn(body, "Coletar", TEAL_BRIGHT, 0, 36, collectW, 28)
 local sweepBtn = makeBtn(body, "Procurar", TEAL_BRIGHT, collectW + gap, 36, W - collectW - gap, 28)
 
--- Linha 2: Reset + Hop
+-- Linha 2: Reset (mesmo verde-agua de Coletar e Procurar) + Hop
 local halfW = math.floor((W - gap) / 2)
 local resetBtn = makeBtn(body, "Reset", TEAL_BRIGHT, 0, 70, halfW, 26)
 local hopBtn = makeBtn(body, "Hop", TEAL_MID, halfW + gap, 70, W - halfW - gap, 26)
@@ -173,11 +175,49 @@ local statusLabel = makeText(body, 0, 103, W, 24, 9, Enum.Font.GothamMedium, DIM
 statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 
 local minimized = false
+local animSeq = 0
+local animInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+local function animateBodyFade(hide)
+	for _, d in ipairs(body:GetDescendants()) do
+		if d:IsA("TextButton") or d:IsA("Frame") then
+			local targetBg = hide and 1 or (d:IsA("TextButton") and 0.26 or 1)
+			if d:IsA("TextButton") then
+				TweenService:Create(d, animInfo, { BackgroundTransparency = targetBg, TextTransparency = hide and 1 or 0 }):Play()
+			end
+		elseif d:IsA("TextLabel") then
+			TweenService:Create(d, animInfo, { TextTransparency = hide and 1 or 0 }):Play()
+		end
+	end
+end
+
 table.insert(connections, minimizeBtn.MouseButton1Click:Connect(function()
+	animSeq = animSeq + 1
+	local seq = animSeq
 	minimized = not minimized
-	body.Visible = not minimized
-	panel.Size = minimized and UDim2.new(0, PANEL_W, 0, 30) or UDim2.new(0, PANEL_W, 0, PANEL_H)
 	minimizeBtn.Text = minimized and "+" or "-"
+
+	if minimized then
+		animateBodyFade(true)
+		local tPanel = TweenService:Create(panel, animInfo, {
+			Size = UDim2.new(0, PANEL_W, 0, PANEL_MIN_H),
+			BackgroundTransparency = 0.78,
+		})
+		tPanel:Play()
+		task.delay(0.23, function()
+			if seq == animSeq and minimized then
+				body.Visible = false
+			end
+		end)
+	else
+		body.Visible = true
+		animateBodyFade(false)
+		local tPanel = TweenService:Create(panel, animInfo, {
+			Size = UDim2.new(0, PANEL_W, 0, PANEL_H),
+			BackgroundTransparency = 0.70,
+		})
+		tPanel:Play()
+	end
 end))
 
 local function setStateBtn(btn, active)
@@ -569,7 +609,7 @@ local function resetPapers()
 	statusLabel.Text = "resetando..."
 end
 
--- ===== COLETA AUTOMATICA (VOO 40 + CLIQUE EM 589, 241) =====
+-- ===== COLETA AUTOMATICA (VOO 40 + CLIQUE EM 602, 240) =====
 local function setNoclip(active, char)
 	if active then
 		if not char then return end
