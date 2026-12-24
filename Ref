@@ -1,4 +1,4 @@
--- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, botões em verde-água fixo, animacao min/max, clique continuo no PEGAR ao ligar Coletar).
+-- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, botões em verde-água, clique fixo em 589, 241).
 
 local SOURCE = [==[
 
@@ -12,10 +12,9 @@ local SWEEP_RANGE = 3200       -- alcance da busca de codigos/papeis no mapa
 local SWEEP_STEP = 260         -- passo entre os pontos do Procurar
 local COLLECT_DIST = 28        -- distancia maxima pra tentar acionar o prompt/botao
 
--- Posicao proporcional do botao PEGAR no print (perto de DESLIZAR / PULAR)
-local PEGAR_SCALE_X = 0.62
-local PEGAR_SCALE_Y = 0.87
-local TAP_INTERVAL = 0.22      -- intervalo de clique enquanto Coletar estiver ligado
+local TAP_X = 602              -- coordenada X do botao PEGAR na tela
+local TAP_Y = 240              -- coordenada Y do botao PEGAR na tela
+local FLY_TAP_INTERVAL = 0.45  -- intervalo de clique enquanto voa ate o papel
 
 local BUNKER_POS = Vector3.new(-74, -29, 120)
 local BUNKER_KEY = "bunker_fixed"
@@ -24,10 +23,8 @@ local BUNKER_KEY = "bunker_fixed"
 local cr = cloneref or function(x) return x end
 local Players = cr(game:GetService("Players"))
 local RunService = cr(game:GetService("RunService"))
-local TweenService = cr(game:GetService("TweenService"))
 local Http = cr(game:GetService("HttpService"))
 local Teleport = cr(game:GetService("TeleportService"))
-local GuiService = cr(game:GetService("GuiService"))
 local VIM = nil
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local player = Players.LocalPlayer
@@ -55,17 +52,17 @@ local connections = {}
 local savedCollide = {}
 local noclipActive = false
 
--- ===== INTERFACE (COMPACTA, SEM BORDA, 30% OPACIDADE, VERDE-AGUA FIXO) =====
+-- ===== INTERFACE (COMPACTA, SEM BORDA, 30% OPACIDADE, VERDE-AGUA) =====
 local BG = Color3.fromRGB(12, 22, 22)
 local TEAL_DARK = Color3.fromRGB(22, 92, 84)
-local TEAL_MID = Color3.fromRGB(36, 146, 134)
+local TEAL_MID = Color3.fromRGB(28, 128, 118)
 local TEAL_BRIGHT = Color3.fromRGB(48, 202, 178)
 local TEXT = Color3.fromRGB(238, 252, 250)
 local DIM = Color3.fromRGB(165, 212, 206)
-local PAPER_NEW = Color3.fromRGB(72, 232, 198)
-local PAPER_TAKEN = Color3.fromRGB(125, 166, 162)
-local PAPER_UNKNOWN = Color3.fromRGB(176, 238, 224)
-local BUNKER_COLOR = Color3.fromRGB(115, 235, 225)
+local PAPER_NEW = Color3.fromRGB(110, 245, 215)
+local PAPER_TAKEN = Color3.fromRGB(128, 168, 164)
+local PAPER_UNKNOWN = Color3.fromRGB(205, 248, 165)
+local BUNKER_COLOR = Color3.fromRGB(125, 235, 245)
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "Gui"
@@ -84,7 +81,6 @@ end
 
 local PANEL_W = 204
 local PANEL_H = 148
-local PANEL_MIN_H = 30
 
 local panel = Instance.new("Frame")
 panel.AnchorPoint = Vector2.new(1, 0)
@@ -102,23 +98,21 @@ round(panel, 12)
 local minimizeBtn = Instance.new("TextButton")
 minimizeBtn.Position = UDim2.new(1, -28, 0, 6)
 minimizeBtn.Size = UDim2.new(0, 20, 0, 18)
-minimizeBtn.BackgroundColor3 = TEAL_MID
-minimizeBtn.BackgroundTransparency = 0.30
+minimizeBtn.BackgroundColor3 = TEAL_BRIGHT
+minimizeBtn.BackgroundTransparency = 0.35
 minimizeBtn.BorderSizePixel = 0
 minimizeBtn.TextColor3 = TEXT
 minimizeBtn.Font = Enum.Font.GothamBold
 minimizeBtn.TextSize = 12
 minimizeBtn.Text = "-"
-minimizeBtn.ZIndex = 5
+minimizeBtn.ZIndex = 4
 minimizeBtn.Parent = panel
 round(minimizeBtn, 6)
 
-local body = Instance.new("CanvasGroup")
+local body = Instance.new("Frame")
 body.Position = UDim2.new(0, 8, 0, 8)
 body.Size = UDim2.new(1, -16, 1, -14)
 body.BackgroundTransparency = 1
-body.GroupTransparency = 0
-body.BorderSizePixel = 0
 body.ClipsDescendants = true
 body.ZIndex = 2
 body.Parent = panel
@@ -131,7 +125,7 @@ local function makeBtn(parent, text, bg, x, y, w, h)
 	b.Position = UDim2.new(0, x, 0, y)
 	b.Size = UDim2.new(0, w, 0, h)
 	b.BackgroundColor3 = bg
-	b.BackgroundTransparency = 0.24
+	b.BackgroundTransparency = 0.26
 	b.BorderSizePixel = 0
 	b.TextColor3 = TEXT
 	b.Font = Enum.Font.GothamSemibold
@@ -164,12 +158,12 @@ end
 local codeLabel = makeText(body, 0, 0, W - 26, 16, 13, Enum.Font.GothamBold, TEXT)
 local orderLabel = makeText(body, 0, 17, W, 14, 10, Enum.Font.GothamMedium, DIM)
 
--- Linha 1: Coletar + Procurar (cores fixas em verde-agua)
+-- Linha 1: Coletar (principal) + Procurar
 local collectW = math.floor((W - gap) * 0.56)
 local collectBtn = makeBtn(body, "Coletar", TEAL_BRIGHT, 0, 36, collectW, 28)
 local sweepBtn = makeBtn(body, "Procurar", TEAL_BRIGHT, collectW + gap, 36, W - collectW - gap, 28)
 
--- Linha 2: Reset + Hop (cores fixas em verde-agua)
+-- Linha 2: Reset + Hop
 local halfW = math.floor((W - gap) / 2)
 local resetBtn = makeBtn(body, "Reset", TEAL_DARK, 0, 70, halfW, 26)
 local hopBtn = makeBtn(body, "Hop", TEAL_MID, halfW + gap, 70, W - halfW - gap, 26)
@@ -179,42 +173,16 @@ local statusLabel = makeText(body, 0, 103, W, 24, 9, Enum.Font.GothamMedium, DIM
 statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 
 local minimized = false
-local animBusy = false
-local tweenInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-
 table.insert(connections, minimizeBtn.MouseButton1Click:Connect(function()
-	if animBusy then return end
-	animBusy = true
 	minimized = not minimized
+	body.Visible = not minimized
+	panel.Size = minimized and UDim2.new(0, PANEL_W, 0, 30) or UDim2.new(0, PANEL_W, 0, PANEL_H)
 	minimizeBtn.Text = minimized and "+" or "-"
-
-	if minimized then
-		local tFade = TweenService:Create(body, tweenInfo, { GroupTransparency = 1 })
-		local tPanel = TweenService:Create(panel, tweenInfo, {
-			Size = UDim2.new(0, PANEL_W, 0, PANEL_MIN_H),
-			BackgroundTransparency = 0.80,
-		})
-		tFade:Play()
-		tPanel:Play()
-		tPanel.Completed:Once(function()
-			if minimized then body.Visible = false end
-			animBusy = false
-		end)
-	else
-		body.Visible = true
-		body.GroupTransparency = 1
-		local tFade = TweenService:Create(body, tweenInfo, { GroupTransparency = 0 })
-		local tPanel = TweenService:Create(panel, tweenInfo, {
-			Size = UDim2.new(0, PANEL_W, 0, PANEL_H),
-			BackgroundTransparency = 0.70,
-		})
-		tFade:Play()
-		tPanel:Play()
-		tPanel.Completed:Once(function()
-			animBusy = false
-		end)
-	end
 end))
+
+local function setStateBtn(btn, active)
+	-- Mantido apenas para compatibilidade sem alterar cores fixas
+end
 
 -- ===== ACHAR OS PAPEIS =====
 local TAKE_WORDS = { "take", "pegar", "coletar", "grab", "pick" }
@@ -601,7 +569,7 @@ local function resetPapers()
 	statusLabel.Text = "resetando..."
 end
 
--- ===== COLETA AUTOMATICA (VOO 40 + CLIQUE CONTINUO NO PEGAR) =====
+-- ===== COLETA AUTOMATICA (VOO 40 + CLIQUE EM 589, 241) =====
 local function setNoclip(active, char)
 	if active then
 		if not char then return end
@@ -661,77 +629,19 @@ local function findPromptsNear(pos)
 	return list
 end
 
-local function getPegarScreenPos()
-	local cam = workspace.CurrentCamera
-	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-	local inset = Vector2.zero
-	pcall(function() inset = GuiService:GetGuiInset() end)
-	return vp.X * PEGAR_SCALE_X, vp.Y * PEGAR_SCALE_Y + inset.Y * 0.25
-end
-
-local function tapXY(x, y)
+local function tapFixedCoord()
+	if not VIM then return end
 	pcall(function()
-		if VIM then
-			if VIM.SendMouseButtonEvent then
-				VIM:SendMouseButtonEvent(x, y, 0, true, game, 1)
-				task.wait(0.03)
-				VIM:SendMouseButtonEvent(x, y, 0, false, game, 1)
-			elseif VIM.SendTouchInput then
-				VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(x, y))
-			end
+		if VIM.SendTouchInput then
+			VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(TAP_X, TAP_Y))
+			task.wait(0.05)
+			VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(TAP_X, TAP_Y))
+			return
 		end
+		VIM:SendMouseButtonEvent(TAP_X, TAP_Y, 0, true, game, 1)
+		task.wait(0.05)
+		VIM:SendMouseButtonEvent(TAP_X, TAP_Y, 0, false, game, 1)
 	end)
-end
-
-local function pressPegarOnce()
-	local hitButton = false
-	local roots = { player:FindFirstChild("PlayerGui") }
-	pcall(function()
-		local cg = game:GetService("CoreGui")
-		if cg then table.insert(roots, cg) end
-	end)
-	for _, container in ipairs(roots) do
-		if container then
-			for _, obj in ipairs(container:GetDescendants()) do
-				if obj:IsDescendantOf(gui) then continue end
-				if obj:IsA("GuiButton") and obj.Visible and obj.AbsoluteSize.X > 10 and obj.AbsoluteSize.Y > 10 then
-					local label = obj.Name
-					if obj:IsA("TextButton") then
-						label = label .. " " .. tostring(obj.Text)
-					else
-						local t = obj:FindFirstChildWhichIsA("TextLabel", true)
-						if t then label = label .. " " .. tostring(t.Text) end
-					end
-					if containsAny(label, TAKE_WORDS) then
-						pcall(function()
-							if firesignal then
-								firesignal(obj.MouseButton1Down)
-								firesignal(obj.MouseButton1Click)
-								firesignal(obj.Activated)
-								firesignal(obj.MouseButton1Up)
-							end
-						end)
-						hitButton = true
-					end
-				end
-			end
-		end
-	end
-	local x, y = getPegarScreenPos()
-	tapXY(x, y)
-
-	local myPos = myPosition()
-	if myPos then
-		for _, p in ipairs(findPromptsNear(myPos)) do
-			pcall(function()
-				p.prompt.Enabled = true
-				p.prompt.MaxActivationDistance = math.max(p.prompt.MaxActivationDistance, 45)
-				p.prompt.RequiresLineOfSight = false
-				if fireproximityprompt then fireproximityprompt(p.prompt) end
-			end)
-		end
-	end
-	return hitButton
 end
 
 local function activeCollect(token)
@@ -745,6 +655,7 @@ local function flyToPos(humanoid, root, targetPos, token)
 	local detourUntil = 0
 	local lastCheckPos = root.Position
 	local lastCheckTime = os.clock()
+	local lastTapTime = 0
 	local pullbacks = 0
 
 	setNoclip(true, humanoid.Parent)
@@ -757,6 +668,11 @@ local function flyToPos(humanoid, root, targetPos, token)
 		local distToGoal = (goal - root.Position).Magnitude
 		if distToGoal <= 2.2 then break end
 		if now - startTime > 45 then break end
+
+		if now - lastTapTime >= FLY_TAP_INTERVAL then
+			lastTapTime = now
+			task.spawn(tapFixedCoord)
+		end
 
 		local effectiveGoal = (distToGoal < 14) and goal or (goal + detourOffset)
 		local delta = effectiveGoal - root.Position
@@ -801,6 +717,17 @@ local function flyToPos(humanoid, root, targetPos, token)
 
 	setFlyState(humanoid, root, false)
 	return (root.Position - goal).Magnitude <= 8
+end
+
+local function triggerPrompt(prompt)
+	pcall(function()
+		prompt.Enabled = true
+		prompt.MaxActivationDistance = math.max(prompt.MaxActivationDistance, 40)
+	end)
+	pcall(function()
+		if fireproximityprompt then fireproximityprompt(prompt) end
+	end)
+	tapFixedCoord()
 end
 
 local function pickNextPaper(codes, myPos)
@@ -882,6 +809,7 @@ end
 local function setCollect(on)
 	state.collectToken = state.collectToken + 1
 	state.collect = on
+	setStateBtn(collectBtn, on)
 	local char = player.Character
 	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -893,10 +821,12 @@ local function setCollect(on)
 	end
 end
 
+setStateBtn(sweepBtn, state.sweep)
 setCollect(false)
 
 table.insert(connections, sweepBtn.MouseButton1Click:Connect(function()
 	state.sweep = not state.sweep
+	setStateBtn(sweepBtn, state.sweep)
 	if state.sweep then needRescan = true end
 end))
 
@@ -939,18 +869,6 @@ table.insert(connections, workspace.DescendantAdded:Connect(function(obj)
 end))
 
 -- ===== LOOPS =====
--- Clique continuo no PEGAR assim que Coletar estiver ativo
-task.spawn(function()
-	while gui and gui.Parent do
-		if state.collect then
-			pcall(pressPegarOnce)
-			task.wait(TAP_INTERVAL)
-		else
-			task.wait(0.25)
-		end
-	end
-end)
-
 task.spawn(function()
 	while gui and gui.Parent do
 		if not state.collect then
@@ -971,7 +889,7 @@ task.spawn(function()
 					local key, paper = pickNextPaper(codes, root.Position)
 					if not paper then
 						needRescan = true
-						state.collectText = "pegando"
+						state.collectText = "aguardando"
 						task.wait(1.0)
 					else
 						local beforeCount = codes.count
@@ -992,12 +910,20 @@ task.spawn(function()
 									root.AssemblyLinearVelocity = Vector3.zero
 									root.CFrame = CFrame.new(anchorPos + Vector3.new(0, 0.8, 0))
 								end
-								pcall(pressPegarOnce)
+								if #prompts > 0 then
+									for i = 1, math.min(#prompts, 3) do
+										if not activeCollect(token) then break end
+										triggerPrompt(prompts[i].prompt)
+										task.wait(0.14)
+									end
+								else
+									tapFixedCoord()
+								end
 								if readCodes().count > beforeCount then
 									gotIt = true
 									break
 								end
-								task.wait(0.22)
+								task.wait(0.2)
 							end
 						end
 
