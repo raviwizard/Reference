@@ -1,9 +1,9 @@
--- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, Reset em TEAL_BRIGHT, animacao min/max, clique fixo em 602, 240).
+-- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, Reset em TEAL_BRIGHT, botao Bunker, animacao min/max, clique fixo em 602, 240).
 
 local SOURCE = [==[
 
 -- ===== AJUSTES (pode mudar) =====
-local FLY_SPEED = 40           -- velocidade fixa do voo na coleta
+local FLY_SPEED = 40           -- velocidade fixa do voo na coleta e no bunker
 local ARRIVE_WAIT_MIN = 3      -- tempo minimo parado no papel tentando pegar
 local ARRIVE_WAIT_MAX = 5      -- tempo maximo parado no papel tentando pegar
 local MIN_DIGITS = 1           -- digitos de codigo que o servidor precisa ter pra voce ficar
@@ -39,6 +39,8 @@ local state = {
 	sweep = true,
 	collect = false,
 	collectToken = 0,
+	goingBunker = false,
+	bunkerToken = 0,
 	hopping = false,
 	hopFailed = false,
 	lastCount = 0,
@@ -81,7 +83,7 @@ local function round(obj, radius)
 end
 
 local PANEL_W = 204
-local PANEL_H = 148
+local PANEL_H = 180
 local PANEL_MIN_H = 30
 
 local panel = Instance.new("Frame")
@@ -165,13 +167,16 @@ local collectW = math.floor((W - gap) * 0.56)
 local collectBtn = makeBtn(body, "Coletar", TEAL_BRIGHT, 0, 36, collectW, 28)
 local sweepBtn = makeBtn(body, "Procurar", TEAL_BRIGHT, collectW + gap, 36, W - collectW - gap, 28)
 
--- Linha 2: Reset (mesmo verde-agua de Coletar e Procurar) + Hop
+-- Linha 2: Reset + Hop
 local halfW = math.floor((W - gap) / 2)
 local resetBtn = makeBtn(body, "Reset", TEAL_BRIGHT, 0, 70, halfW, 26)
 local hopBtn = makeBtn(body, "Hop", TEAL_MID, halfW + gap, 70, W - halfW - gap, 26)
 
+-- Linha 3: Bunker
+local bunkerBtn = makeBtn(body, "Bunker", TEAL_BRIGHT, 0, 102, W, 26)
+
 -- Rodape: Status compacto
-local statusLabel = makeText(body, 0, 103, W, 24, 9, Enum.Font.GothamMedium, DIM)
+local statusLabel = makeText(body, 0, 134, W, 24, 9, Enum.Font.GothamMedium, DIM)
 statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 
 local minimized = false
@@ -180,11 +185,9 @@ local animInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirectio
 
 local function animateBodyFade(hide)
 	for _, d in ipairs(body:GetDescendants()) do
-		if d:IsA("TextButton") or d:IsA("Frame") then
-			local targetBg = hide and 1 or (d:IsA("TextButton") and 0.26 or 1)
-			if d:IsA("TextButton") then
-				TweenService:Create(d, animInfo, { BackgroundTransparency = targetBg, TextTransparency = hide and 1 or 0 }):Play()
-			end
+		if d:IsA("TextButton") then
+			local targetBg = hide and 1 or 0.26
+			TweenService:Create(d, animInfo, { BackgroundTransparency = targetBg, TextTransparency = hide and 1 or 0 }):Play()
 		elseif d:IsA("TextLabel") then
 			TweenService:Create(d, animInfo, { TextTransparency = hide and 1 or 0 }):Play()
 		end
@@ -688,7 +691,11 @@ local function activeCollect(token)
 	return state.collect and state.collectToken == token
 end
 
-local function flyToPos(humanoid, root, targetPos, token)
+local function activeBunker(token)
+	return state.goingBunker and state.bunkerToken == token
+end
+
+local function flyToPos(humanoid, root, targetPos, token, isActiveFn, tapWhileFlying)
 	local goal = targetPos + Vector3.new(0, 0.5, 0)
 	local startTime = os.clock()
 	local detourOffset = Vector3.zero
@@ -701,7 +708,7 @@ local function flyToPos(humanoid, root, targetPos, token)
 	setNoclip(true, humanoid.Parent)
 	setFlyState(humanoid, root, true)
 
-	while activeCollect(token) and root.Parent and humanoid.Health > 0 do
+	while isActiveFn(token) and root.Parent and humanoid.Health > 0 do
 		local now = os.clock()
 		if now > detourUntil then detourOffset = Vector3.zero end
 
@@ -709,7 +716,7 @@ local function flyToPos(humanoid, root, targetPos, token)
 		if distToGoal <= 2.2 then break end
 		if now - startTime > 45 then break end
 
-		if now - lastTapTime >= FLY_TAP_INTERVAL then
+		if tapWhileFlying and (now - lastTapTime >= FLY_TAP_INTERVAL) then
 			lastTapTime = now
 			task.spawn(tapFixedCoord)
 		end
@@ -717,7 +724,7 @@ local function flyToPos(humanoid, root, targetPos, token)
 		local effectiveGoal = (distToGoal < 14) and goal or (goal + detourOffset)
 		local delta = effectiveGoal - root.Position
 		local dt = RunService.Heartbeat:Wait()
-		if not activeCollect(token) then break end
+		if not isActiveFn(token) then break end
 
 		if humanoid:GetState() ~= Enum.HumanoidStateType.Physics then
 			pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Physics) end)
@@ -750,7 +757,7 @@ local function flyToPos(humanoid, root, targetPos, token)
 		end
 	end
 
-	if activeCollect(token) and root.Parent then
+	if isActiveFn(token) and root.Parent then
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.CFrame = CFrame.new(goal + Vector3.new(0, 0.8, 0))
 	end
@@ -854,11 +861,40 @@ local function setCollect(on)
 	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not on then
-		state.collectText = "parado"
-		setFlyState(humanoid, root, false)
+		if not state.goingBunker then
+			state.collectText = "parado"
+			setFlyState(humanoid, root, false)
+		end
 	else
+		state.goingBunker = false
+		state.bunkerToken = state.bunkerToken + 1
 		state.collectText = "voando"
 	end
+end
+
+local function goToBunker()
+	state.collect = false
+	state.collectToken = state.collectToken + 1
+	state.goingBunker = true
+	state.bunkerToken = state.bunkerToken + 1
+	local token = state.bunkerToken
+	state.collectText = "bunker"
+
+	task.spawn(function()
+		local char = player.Character
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if not humanoid or not root or humanoid.Health <= 0 then
+			state.goingBunker = false
+			state.collectText = "parado"
+			return
+		end
+		local ok = flyToPos(humanoid, root, BUNKER_POS, token, activeBunker, false)
+		if activeBunker(token) then
+			state.goingBunker = false
+			state.collectText = ok and "no bunker" or "parado"
+		end
+	end)
 end
 
 setStateBtn(sweepBtn, state.sweep)
@@ -881,6 +917,8 @@ table.insert(connections, collectBtn.MouseButton1Click:Connect(function()
 		setCollect(false)
 	end
 end))
+
+table.insert(connections, bunkerBtn.MouseButton1Click:Connect(goToBunker))
 
 table.insert(connections, hopBtn.MouseButton1Click:Connect(function()
 	if not (request and queue_on_teleport) then
@@ -935,7 +973,7 @@ task.spawn(function()
 						local beforeCount = codes.count
 						local gotIt = false
 						state.collectText = paper.digit and ("voo " .. paper.digit) or "voando"
-						flyToPos(humanoid, root, paper.pos, token)
+						flyToPos(humanoid, root, paper.pos, token, activeCollect, true)
 
 						if activeCollect(token) and root.Parent then
 							local holdUntil = os.clock() + math.random(ARRIVE_WAIT_MIN, ARRIVE_WAIT_MAX)
@@ -1052,6 +1090,8 @@ end)
 
 getgenv().N3xoClean = function()
 	setCollect(false)
+	state.goingBunker = false
+	state.bunkerToken = state.bunkerToken + 1
 	for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
 	clearPapers(true)
 	if gui then gui:Destroy() end
